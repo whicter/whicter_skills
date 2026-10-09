@@ -35,14 +35,19 @@ agent **不能自己打开刚下载到磁盘的图**。而图文笔记的正文�
 # 需要 tesseract 及中文语言包：
 #   macOS        brew install tesseract tesseract-lang
 #   Debian/Ubuntu apt install tesseract-ocr tesseract-ocr-chi-sim
-for f in p*.webp; do
-  ffmpeg -y -loglevel error -i "$f" "${f%.*}.png"      # CDN 混着 webp/JPEG，统一转一道
+for f in p*.jpg; do
   echo "===== $f ====="
-  tesseract "${f%.*}.png" - -l chi_sim 2>/dev/null | grep -v '^[[:space:]]*$'
+  tesseract "$f" - -l chi_sim 2>/dev/null | grep -v '^[[:space:]]*$'
 done
 ```
 
-视频帧（4B 抽出来的 `f_*.jpg`）同理，把上面的 glob 换掉即可。
+视频帧同理，把 glob 换成 `frames/f_*.jpg`（4B 策略 B+）或 `f_*.jpg`（策略 A/B）。
+
+> **2026-10-09 更正**：本节 08-17 版的 glob 是 `p*.webp`，并先用 ffmpeg 转 PNG。
+> SKILL.md 09-21 起把图存成 `p*.jpg`（移动版页面给的图 17 条图文 151 页全是 JPEG），
+> 旧 glob 一张都匹配不到——**而且不报错，OCR 静默地什么都没做**。
+> 转 PNG 那一步也删了：10-09 拿一页真实笔记对比，tesseract 直接读 JPEG 与先转 PNG
+> 输出逐字相同。
 
 ### OCR 的实测质量（2026-08-17，真实笔记三页）
 

@@ -18,6 +18,10 @@ Claude Code 的**跨项目通用 skill**。放在这里的东西对所有项目�
 视频为什么要两条腿一起走：口播视频里的图表、数字、参数表**只存在于画面上**，
 只做语音转写会把数字全部漏掉——而数字往往正是你要的那部分。
 
+也能**批量读一整个收藏专辑**：一次一条、随机停顿、未登录取内容；每条笔记交给一个
+subagent 逐帧读完、写成独立的 markdown 笔记，主 agent 只汇总。2026-09 实测跑完 73 条
+（56 视频 + 17 图文），未触发验证码。
+
 它还有一条**汇报纪律**：数字必须精确、区分"作者主张"和"已验证事实"、
 笔记内部前后不一致的地方要点名。这类内容常被拿去做决策，照抄结论
 等于把作者的错误一起搬进来。
@@ -28,14 +32,16 @@ Claude Code 的**跨项目通用 skill**。放在这里的东西对所有项目�
 
 | 环节 | 用什么 | 撰写时实测版本 |
 |---|---|---|
-| 抓页面、解析 | `curl` + `python3`（标准库正则，无第三方包） | 系统自带 |
+| 抓页面、解析 | `curl`（移动端 UA）+ `python3`（标准库 `json`，无第三方包） | 系统自带 |
 | **视频解码 / 抽音轨 / 抽帧** | **FFmpeg**（`ffmpeg` + `ffprobe`） | 8.1.1 |
 | **语音转文字** | **whisper.cpp**（`whisper-cli`），模型 `ggml-large-v3-turbo`（约 1.5 GB） | whisper-cpp 1.8.4 |
 | 画面转文字（仅不能直接看图的 agent） | **Tesseract OCR** + `chi_sim` 中文包 | tesseract 5.5.2 |
 
 几点说明：
 
-- **没有 Python 第三方依赖**，不需要 venv、不需要 pip install。解析就是标准库 `re`。
+- **没有 Python 第三方依赖**，不需要 venv、不需要 pip install。解析用标准库 `json`
+  读页面里的 `__INITIAL_STATE__`（2026-09 起从正则改成解析 JSON：旧正则在 desc 含引号时
+  会静默截断正文）。
 - **FFmpeg 只做解复用和转码**，不重编码视频：抽音轨是 `-vn -ac 1 -ar 16000`
   （whisper 要求 16 kHz 单声道 PCM），抽帧是 `fps=1/N` 直接出 JPEG。所以很快。
 - **whisper.cpp 是本地推理，不调任何云 API**，音频不出本机。模型按需下载到
@@ -108,10 +114,16 @@ git clone git@github.com:whicter/whicter_skills.git ~/Documents/whicter_skills
 
 取数这一层是**纯 `curl` + `python3`，任何有 shell 的 agent 都一样**——
 `__INITIAL_STATE__` 是服务端渲染在 HTML 里的，不需要浏览器执行 JS。
+**`curl` 必须带 iPhone Safari 的 User-Agent**（2026-09-18 起）：默认 UA 和桌面 UA
+都会被 302 到登录页，移动 UA 拿到的是移动版页面，数据齐全，连首屏评论都在里面。
+具体请求方式见 `SKILL.md` 第一、二步。
 
 > 本 README 2026-08-17 上午还写着"必须有真浏览器，别的 agent 要重做一半"。
 > 当天下午一条 `curl` 就推翻了它：875KB HTML 里数据齐全，抽出的图片 URL
 > 与浏览器路径逐条一致。**那个错误前提让这份 skill 白白独占了 Claude Code。**
+>
+> （2026-09-18 补：上面说的 875KB 是当时的桌面版页面，现在不带移动 UA 已经拿不到了。
+> "不需要浏览器"的结论没变，变的是 UA 和页面里 JSON 的形状。）
 
 真正划分能力边界的不是取数，是**读图**：图文笔记的正文几乎全在图片里。
 能直接看图的 agent（Claude Code）逐页读；不能的（Codex 只接受用户上传的图，
