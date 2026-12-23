@@ -5,6 +5,15 @@ description: 读取小红书（xiaohongshu / xhslink.cn）笔记的完整内容�
 
 # 读小红书笔记（图文 + 视频）
 
+## 执行能力
+
+本流程供 Claude Code、Codex 和其它有 shell 的 agent 共用。
+Read 表示读取能力：文本可用 shell，图片用当前会话的本地视觉工具（例如 Read 或
+view_image，使用绝对路径）。没有视觉工具时走下文 OCR 兜底，不把 desc 当完整正文。
+长任务使用当前执行工具的后台／异步能力，等到完成并检查输出。
+Claude 专用浏览器命令只适用于有这些工具的环境；其它环境按可用工具处理，拿不到就说明。
+素材目录与模型缓存遵循当前写入权限；缺少可用子 agent 时逐条阅读并落盘。
+
 **核心事实：小红书正文在登录墙后面，但内容拿得到——不需要登录，也不需要浏览器。**
 
 `__INITIAL_STATE__` 是**服务端直接渲染在 HTML 里**的，一条 `curl` 就能拿到
@@ -31,7 +40,7 @@ description: 读取小红书（xiaohongshu / xhslink.cn）笔记的完整内容�
 | 要读的东西 | 需要 | 缺了会怎样 |
 |---|---|---|
 | **任何笔记**（第一、二步） | `curl` + `python3` | — |
-| **图文笔记**（第三步） | 能看图（Read 之类的多模态读图能力） | 只能拿到 `desc`。**无法读图的 agent 见 AGENTS.md 的 OCR 路径** |
+| **图文笔记**（第三步） | 能看图（Read 之类的多模态读图能力） | 只能拿到 `desc`。**无法直接看图时走第三步的 OCR 兜底** |
 | **视频笔记**（第四步） | `ffmpeg`、`ffprobe`、`whisper-cli` | 4A/4B 全挂。装：`brew install ffmpeg whisper-cpp`（macOS）/ 见 README |
 
 **开工前先探一次**，别做到一半才发现缺工具：
@@ -48,7 +57,7 @@ for c in curl python3 ffmpeg ffprobe whisper-cli; do printf '%-12s %s\n' "$c" "$
 （2026-09-18 / 09-21 实测版。08-17 版的「裸 curl + 正则」已被取代，见本节末尾。）
 
 ```bash
-D=<scratchpad>/xhs && rm -rf "$D" && mkdir -p "$D" && cd "$D"
+D=$(mktemp -d "${TMPDIR:-/tmp}/xhs.XXXXXX") && cd "$D"
 UA='Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'
 
 # 只有 xhslink.cn 短链时，先解析出真实地址。**不要用 -L**——它会一路跟进登录页
@@ -172,6 +181,10 @@ noteData.data.commentData.comments[]      首屏评论，每条带 subComments[]
 118–277KB（73 条实测，中位数 145KB）；状态是 302、或大小远不在这个范围，
 先对照上表查 UA / 路径 / token。
 
+**2026-10-09 Codex 实测补充**：本次两篇移动页分别为 54,962 和 62,483 字节，
+均为 HTTP 200，原 JSON 路径解析成功。118–277KB 只是历史样本范围，
+**页面大小只能辅助排查，不能单独判定内容缺失**；同时检查 state、type 和素材清单。
+
 > **本文档 2026-08-17 版这一节写的三件事，2026-09-18/21 实测已不成立**
 > （当时是实测过的，不是写错——是后来变了，所以留着记录，不删）：
 >
@@ -271,6 +284,40 @@ find . -name 'p*.jpg' -size 0 -print
 **边读边记**：正文往往横跨多页（一句话在 p04 结尾、p05 开头接上），
 读完一次性重组比读到哪写到哪准确。
 
+### OCR 兜底（仅没有本地图片查看能力时）
+
+需要 `tesseract` 及中文语言包；英文混排时也需要 `eng`。
+先用 `tesseract --list-langs` 检查。安装方式见本技能 [README](README.md)；
+macOS 可用 `brew install tesseract tesseract-lang`，Debian/Ubuntu 可用
+`apt install tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng`。
+
+下面命令从笔记素材目录运行。图文使用 `p*.jpg`，视频改为 `frames/f_*.jpg`
+（策略 A/B 的文件在当前目录，使用 `f_*.jpg`）。Python glob 避免 zsh 空匹配问题，
+没有图片或任一页识别失败时明确报错；不隐藏 tesseract 的错误。
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+files = sorted(Path('.').glob('p*.jpg'))
+if not files:
+    sys.exit('没有匹配的图片：请检查下载是否完成，以及图片路径和后缀')
+for f in files:
+    print(f'===== {f} =====', flush=True)
+    subprocess.run(['tesseract', str(f), '-', '-l', 'chi_sim+eng'], check=True)
+print(f'已处理 {len(files)} 张图片', flush=True)
+PY
+```
+
+OCR 数字也可能出错；历史样本识别正确不构成准确率保证。表头、特殊符号、
+整行文字可能遗漏。保留页／帧对应关系，核对处理张数与素材总数，报告内容来自 OCR。
+中文纠错要区分上下文推断与原文；无法确认的数字或符号标为不确定。
+工具不可用、关键数字可疑或图表无法重建时，可请用户上传相关页供视觉核对，
+不要把 OCR 文本当成已经完整读过画面。
+
+
 ## 第四步（视频）：音轨 + 画面两条腿
 
 视频笔记要走完 4A/4B/4C 三步。**只做 4A 是不够的**——小红书的口播视频
@@ -339,16 +386,20 @@ MODEL=~/.cache/whisper-models/ggml-large-v3-turbo.bin
 [ -f "$MODEL" ] || { mkdir -p ~/.cache/whisper-models && curl -sL -o "$MODEL" \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin; }
 
+# 默认 GPU；若日志出现 Metal 分配失败／进程崩溃，改为 GPU_ARGS=(-ng) 后重跑下面命令。
+# -ng 是 whisper-cli 的 CPU 模式。不要因此重新下载视频或模型。
+GPU_ARGS=()
+
 # 转写。**必须出 srt 不是 txt**——没有时间轴就没法和画面对齐，
 # 也整理不出 script。先让 whisper 自己判语言（标题语言 ≠ 内容语言）
-LANGD=$(whisper-cli -m "$MODEL" -f v.wav -dl 2>&1 | grep -o 'auto-detected language: [a-z]*' | awk '{print $NF}')
+LANGD=$(whisper-cli "${GPU_ARGS[@]}" -m "$MODEL" -f v.wav -dl 2>&1 | grep -o 'auto-detected language: [a-z]*' | awk '{print $NF}')
 if [ "$LANGD" = zh ]; then
   # 中文：-l zh + 一句简体中文 prompt，术语换成这条视频所在领域的词
-  whisper-cli -m "$MODEL" -f v.wav -l zh \
+  whisper-cli "${GPU_ARGS[@]}" -m "$MODEL" -f v.wav -l zh \
     --prompt "以下是简体中文普通话内容，涉及 <领域术语，顿号分隔，如：大模型、Agent、RAG、KV Cache>。" \
     -osrt -otxt -of transcript -pp
 else
-  whisper-cli -m "$MODEL" -f v.wav -l auto -osrt -otxt -of transcript -pp
+  whisper-cli "${GPU_ARGS[@]}" -m "$MODEL" -f v.wav -l auto -osrt -otxt -of transcript -pp
 fi
 
 # 转完**必须查复读**：连续 ≥6 行完全相同 ⇒ whisper 掉进了重复循环，加 -mc 0 重跑
@@ -361,7 +412,7 @@ for a,b in zip(ls,ls[1:]):
 print(best)")
 echo "最长连续重复：$LOOP 行"
 WL=auto; [ "$LANGD" = zh ] && WL=zh
-[ "$LOOP" -ge 6 ] && whisper-cli -m "$MODEL" -f v.wav -l "$WL" -mc 0 -osrt -otxt -of transcript -pp
+[ "$LOOP" -ge 6 ] && whisper-cli "${GPU_ARGS[@]}" -m "$MODEL" -f v.wav -l "$WL" -mc 0 -osrt -otxt -of transcript -pp
 ```
 
 > **whisper 的两种失败都不报错，转写文件看起来完全正常**（2026-09-18/21 实测，56 条视频）：
@@ -376,6 +427,10 @@ WL=auto; [ "$LANGD" = zh ] && WL=zh
 > `-l zh` + 那句简体 prompt 的效果：实测输出是简体，专业术语也转得更准。
 > prompt 里的术语要按视频的领域换，上面尖括号里的只是这轮（AI/大模型主题）用的例子。
 
+> **2026-10-09 Codex 实测**：默认 GPU 路径出现 `ggml_metal_buffer_init` 分配失败，
+> whisper-cli 退出码 139；用 `-ng` 后语言检测成功（英语），769秒视频的完整转写完成，最长连续复读为1行。
+> GPU_ARGS 要用于语言检测、完整转写及复读重试三个调用，不只改其中一个。
+
 ### 4B 关键帧 → 逐帧读画面
 
 **先量体裁衣**：用第四步开头 `ffprobe` 拿到的时长，按内容形态选抽帧策略
@@ -388,7 +443,7 @@ WL=auto; [ "$LANGD" = zh ] && WL=zh
 # 策略 B（默认，推荐）：固定间隔。**时间戳由序号推算，不需要 metadata**：
 #   第 i 张（1-indexed）= (i-1) × N 秒
 # N = 时长秒数 / 目标帧数，例如 40 分钟(2400s)要 60 帧 ⇒ N=40
-ffmpeg -y -loglevel error -i video.mp4 -vf "fps=1/40" -q:v 3 f_%03d.jpg
+ffmpeg -y -loglevel error -i video.mp4 -vf "fps=1/40:round=up" -q:v 3 f_%03d.jpg
 ```
 
 ```bash
@@ -398,7 +453,7 @@ N=$(( D / 90 )); [ "$N" -lt 4 ] && N=4; [ "$N" -gt 20 ] && N=20; [ "$D" -lt 120 
 CAP=60; [ "$D" -gt 1800 ] && CAP=80
 mkdir -p _f frames
 ffmpeg -y -loglevel error -i video.mp4 \
-  -vf "fps=1/${N},mpdecimate=hi=64*16:lo=64*6:frac=0.25,scale='min(1280,iw)':-2" \
+  -vf "fps=1/${N}:round=up,mpdecimate=hi=64*16:lo=64*6:frac=0.25,scale='min(1280,iw)':-2" \
   -vsync vfr -frame_pts 1 -q:v 4 _f/%06d.jpg
 
 # -frame_pts 1 让文件名 = pts 序号（不是"第几张"），所以去重之后仍然有：时间 = 序号 × N
@@ -426,6 +481,11 @@ PY
 >
 > 这轮 56 条视频的帧数落在 6–80 张。
 
+> **`round=up` 不能省**（2026-12-23 合成片实测）。`fps` 滤镜默认 `round=near`，第 i 帧取到的
+> 是 `i×N + N/2` 附近的画面，标称时间因此**早约半个间隔**：N=8 时标 0/8/16 秒的帧，
+> 实际是约 3/11/19 秒（按整秒读数）。加上 `round=up` 后标称与实际一致。
+> 此前用旧命令产出的笔记，画面时间都带这个偏差；画面内容和转写时间轴不受影响。
+
 ```bash
 # 策略 A：场景切换检测。只在"幻灯片式换页、且要精确抓到每次换页时刻"时用。
 # eq(n,0) 那一项不能省——否则**封面帧一定丢**（第 0 帧没有前帧可比）
@@ -438,7 +498,8 @@ grep -o 'pts_time:[0-9.]*' frames.txt   # 与 4A 的 srt 对齐用
 **为什么默认是 B 而不是 A**——实测 A 在 4 段纯色片上只抽到 2/3 次切换：
 红→绿那次**连 `gt(scene,0)` 都没触发**，score 根本没产生。
 不是阈值调低就能救的，它就是会漏。小红书视频的信息大量是画面上的数字，
-**漏一次换页就漏一整屏数字**，而 B 只是冗余几帧、不会漏内容。
+**漏一次换页就漏一整屏数字**，而 B 覆盖更均匀，但短于采样间隔的画面仍可能遗漏。
+发现口播提到的图表不在采样帧中时，围绕对应时间补抽更密的帧；不要宣称完整覆盖所有画面。
 A 只在"必须知道换页发生在第几秒"时才值得用，且用完要对帧数。
 
 **帧数控制在 30–80 张**：每帧都要过一次视觉，100+ 帧是几万 token 且大半重复。
@@ -581,7 +642,7 @@ window.__INITIAL_STATE__.board.boardFeedsMap[<boardId>].notes
 
 - **主 agent**：跑抓取脚本、看 `status.json`、派活、收 3–6 行回执、最后汇总。**只传文件路径**
   （素材目录、要写的 md 路径、序号），不传内容，也不把 subagent 写的笔记读回来。
-- **每条笔记一个 Sonnet subagent**：读 `meta.json` + 转写全文 + **逐张读完每一帧**，
+- **每条笔记一个阅读 subagent**（Claude 可用 Sonnet；Codex 用当前可用的 agent）：读 `meta.json` + 转写全文 + **逐张读完每一帧**，
   写出 markdown 笔记和一个 `summary.json`（分类、难度、质量分、一句话概括、要点、存疑），
   后者供主 agent 最后做索引和汇总。**subagent 不联网**——素材全在本地，
   指令里要明写"不要访问 xiaohongshu.com 或任何 CDN"，抓取节奏只由主 agent 一处控制。
