@@ -1,6 +1,6 @@
 ---
 name: douyin-reader
-description: 读取抖音（douyin.com / v.douyin.com / iesdouyin.com）单条作品的完整内容——视频做本地语音转写 + 关键帧读画面 + 整理带时间轴的 script，图文逐页读图。当用户发来抖音分享文案、v.douyin.com 短链或 douyin.com 作品链接，要求"看看这个""总结这个视频""解析抖音视频""把视频内容整理成文字"时使用。
+description: 读取抖音（douyin.com / v.douyin.com / iesdouyin.com）单条作品的完整内容——视频做本地语音转写 + 关键帧读画面 + 整理带时间轴的 script，图文逐页读图。当用户发来抖音分享文案、v.douyin.com 短链或 douyin.com 作品链接，要求"看看这个""总结这个视频""解析抖音视频""把视频内容整理成文字""整理成完整脚本"时使用。Reads a single Douyin video or image post in full. Use when the user shares a Douyin link or share text and asks to summarize, transcribe, translate, or turn it into a full script.
 ---
 
 # 读抖音作品（视频 + 图文）

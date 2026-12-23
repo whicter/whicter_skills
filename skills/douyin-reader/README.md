@@ -1,3 +1,5 @@
+**中文** | [English](README.en.md)
+
 # douyin-reader
 
 Claude Code 与 Codex 共用的抖音阅读技能。安装方法见[仓库 README](../../README.md)，
@@ -14,6 +16,22 @@ Agent 执行时读取 [SKILL.md](SKILL.md)。
 
 不登录账号，不需要浏览器，音视频不上传到任何云服务。
 不支持主页、合集、直播，也拿不到评论正文。
+
+## 示例提示词
+
+把 App 里"复制链接"得到的整段文字贴在提示词后面即可。
+
+| 想要什么 | 中文 | English |
+|---|---|---|
+| 快速了解 | `总结一下这个视频：<粘贴分享文案>` | `Summarize this video: <paste the share text>` |
+| 完整脚本 + 画面 | `把这个视频整理成完整脚本，带画面：<粘贴分享文案>` | `Turn this video into a full script with images: <paste the share text>` |
+| 只要逐字稿 | `只要逐字稿，带时间轴，不用总结：<粘贴分享文案>` | `Just the timestamped transcript, no summary: <paste the share text>` |
+| 脚本 + 总结 | `整理成完整脚本，再写一份总结：<粘贴分享文案>` | `Give me the full script and a summary: <paste the share text>` |
+| 图文 | `逐页读完这篇图文，把每页文字整理出来：<粘贴分享文案>` | `Read every page of this image post and write out the text: <paste the share text>` |
+| 核对说法 | `列出作者的主要观点，标明哪些没有依据：<粘贴分享文案>` | `List the main claims and flag the ones without evidence: <paste the share text>` |
+| 翻译 | `用英文总结这个视频：<粘贴分享文案>` | `Summarize this video in English: <paste the share text>` |
+
+也可以指定技能：Claude Code 在前面加 `/douyin-reader`，Codex 加 `$douyin-reader`。
 
 ## 依赖
 

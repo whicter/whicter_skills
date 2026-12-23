@@ -1,6 +1,6 @@
 ---
 name: xhs-reader
-description: 读取小红书（xiaohongshu / xhslink.cn）笔记的完整内容——图文笔记逐页读图，视频笔记做全片语音转写 + 关键帧逐帧读画面 + 整理带时间轴的完整 script。当用户发来 xhslink.cn 短链或 xiaohongshu.com 链接、要求"看看这个""研究一下这个""总结这篇""把视频内容整理出来"时使用。
+description: 读取小红书（xiaohongshu / xhslink.com / xhslink.cn / rednote.com）笔记的完整内容——图文笔记逐页读图，视频笔记做全片语音转写 + 关键帧逐帧读画面 + 整理带时间轴的完整 script。当用户发来 xhslink 短链或 xiaohongshu.com 链接、要求"看看这个""研究一下这个""总结这篇""把视频内容整理出来""整理成完整脚本"时使用。Reads a Xiaohongshu (RedNote) image or video note in full. Use when the user shares a Xiaohongshu or RedNote link and asks to summarize, transcribe, translate, or turn it into a full script.
 ---
 
 # 读小红书笔记（图文 + 视频）

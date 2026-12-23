@@ -1,3 +1,5 @@
+**中文** | [English](README.en.md)
+
 # whicter_skills
 
 Claude Code 与 Codex 共用的技能仓库。
@@ -7,7 +9,12 @@ Claude Code 与 Codex 共用的技能仓库。
 | 技能 | 做什么 | 发什么给它 | 文档 |
 |---|---|---|---|
 | `douyin-reader` | 把抖音视频、图文变成文字：语音转写 + 读画面，可出要点或带时间轴的完整脚本 | 抖音分享文案或作品链接 | [README](skills/douyin-reader/README.md) |
-| `xhs-reader` | 把小红书图文、视频笔记变成文字：逐页读图、语音转写 + 读画面，可出带时间轴的完整脚本 | 小红书笔记链接或 `xhslink.cn` 短链 | [README](skills/xhs-reader/README.md) |
+| `xhs-reader` | 把小红书图文、视频笔记变成文字：逐页读图、语音转写 + 读画面，可出带时间轴的完整脚本 | 小红书笔记链接或 `xhslink` 短链 | [README](skills/xhs-reader/README.md) |
+
+示例提示词：
+
+- `总结一下这个视频：<粘贴分享文案>`
+- `整理成完整脚本，带画面：<粘贴分享文案>`
 
 每个技能自成一个目录 `skills/<名称>/`：README.md 给人看（用途、依赖、用法、验证范围），
 SKILL.md 给 agent 执行，有代码的放在 `scripts/`。
@@ -94,7 +101,7 @@ bash install.sh --check
 
 ```text
 whicter_skills/
-├── README.md                 # 技能介绍与安装说明
+├── README.md                 # 技能介绍与安装说明（英文版 README.en.md，各技能同）
 ├── AGENTS.md                 # 共享仓库维护说明
 ├── CLAUDE.md                 # 导入同一份 AGENTS.md
 ├── install.sh                # Claude 安装及共用自检

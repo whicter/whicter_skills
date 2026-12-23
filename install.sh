@@ -80,6 +80,12 @@ check() {
         if [ ! -f "$d/README.md" ]; then
             drift=1; echo "⚠️  $dir 缺技能 README.md"
         fi
+        if [ ! -f "$d/README.en.md" ]; then
+            drift=1; echo "⚠️  $dir 缺英文版 README.en.md"
+        fi
+        if ! grep -q "^| *\`$dir\`" "$REPO/README.en.md" 2>/dev/null; then
+            drift=1; echo "⚠️  根 README.en.md 的技能表里没有 $dir"
+        fi
     done < <(find "$SRC" -maxdepth 2 -name SKILL.md -exec dirname {} \; 2>/dev/null | sort)
 
     rm -f "$actual" "$listed"
