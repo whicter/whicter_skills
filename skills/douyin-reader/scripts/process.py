@@ -113,6 +113,8 @@ def main():
     ap.add_argument('--only', choices=['audio', 'frames'])
     a = ap.parse_args()
     d = a.dir.resolve()
+    if not (d / 'video.mp4').is_file():
+        sys.exit(f'{d} 里没有 video.mp4：先确认 fetch.py 成功，且作品是视频')
     do_audio, do_frames = a.only != 'frames', a.only != 'audio'
     need = ['ffmpeg', 'ffprobe'] + (['whisper-cli'] if do_audio else [])
     missing = [c for c in need if not shutil.which(c)]

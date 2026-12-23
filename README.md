@@ -108,5 +108,6 @@ whicter_skills/
     │   └── scripts/          # 取数、转写与抽帧脚本
     └── xhs-reader/
         ├── README.md         # 技能介绍、依赖、使用方式
-        └── SKILL.md          # Claude / Codex 共用执行流程
+        ├── SKILL.md          # Claude / Codex 共用执行流程
+        └── scripts/          # 取数、转写与抽帧脚本
 ```

@@ -5,6 +5,9 @@ description: 读取小红书（xiaohongshu / xhslink.cn）笔记的完整内容�
 
 # 读小红书笔记（图文 + 视频）
 
+代码在本技能的 `scripts/`：`fetch.py` 取数和下载，`process.py` 转写和抽帧。
+下文 `<skill>` 指本 SKILL.md 所在目录。
+
 ## 执行能力
 
 本流程供 Claude Code、Codex 和其它有 shell 的 agent 共用。
@@ -52,65 +55,22 @@ for c in curl python3 ffmpeg ffprobe whisper-cli; do printf '%-12s %s\n' "$c" "$
 视频笔记而 `ffmpeg`/`whisper-cli` 缺失时：**直说缺什么、给出安装命令**，
 不要退回去只读 `desc` 然后当成读过了——那正是本文档反复警告的事。
 
-## 第一、二步：抓页面 + 提取（一条 curl + 一段 python）
-
-（2026-09-18 / 09-21 实测版。08-17 版的「裸 curl + 正则」已被取代，见本节末尾。）
+## 第一、二步：抓页面 + 提取 + 下载（`scripts/fetch.py`）
 
 ```bash
-D=$(mktemp -d "${TMPDIR:-/tmp}/xhs.XXXXXX") && cd "$D"
-UA='Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'
-
-# 只有 xhslink.cn 短链时，先解析出真实地址。**不要用 -L**——它会一路跟进登录页
-curl -sS -o /dev/null -w '%{redirect_url}\n' '<xhslink.cn 短链>'
-
-# 用 discovery/item 形式 + 移动端 UA 抓。查询串（xsec_token 等）原样带上
-curl -sS -o raw.html -A "$UA" -w '%{http_code} %{size_download}\n' \
-  'https://www.xiaohongshu.com/discovery/item/<id>?xsec_token=<token>&…'
-# 期望：200，约 120–150KB。302 ⇒ UA 没带上、路径写成了 /explore/、或 token 缺失/失效
+D="$(mktemp -d "${TMPDIR:-/tmp}/xhs.XXXXXX")/item"
+python3 <skill>/scripts/fetch.py '<分享文案、短链或带 xsec_token 的完整链接>' "$D"
 ```
 
-```bash
-python3 - <<'PY'
-import re, json, datetime
-h = open('raw.html', encoding='utf-8', errors='replace').read()
-m = re.search(r'window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*</script>', h, re.S)
-# state 不是合法 JSON：里面有裸的 undefined，先换成 null 再解析
-d = json.loads(re.sub(r'\bundefined\b', 'null', m.group(1)))
-data = d['noteData']['data']; nd = data['noteData']
-v = nd.get('video') or {}
-st = (v.get('media') or {}).get('stream') or {}
-cand = (st.get('h264') or []) + (st.get('h265') or [])
-urls = []
-for im in nd.get('imageList') or []:
-    u = im.get('url') or im.get('urlSizeLarge')
-    if not u and im.get('infoList'): u = im['infoList'][-1].get('url')
-    if u: urls.append(u)
-def cm(c):   # 评论里是 user.nickname（小写 n），笔记作者是 user.nickName（大写 N）
-    return {'user': (c.get('user') or {}).get('nickname'), 'content': c.get('content'),
-            'likes': c.get('likeCount'), 'replies': [cm(s) for s in c.get('subComments') or []]}
-out = {
-  'title': nd.get('title'), 'type': nd.get('type'),          # 'video' / 'normal'(图文)
-  'author': (nd.get('user') or {}).get('nickName'),
-  'date': datetime.datetime.fromtimestamp(nd['time'] / 1000).strftime('%Y-%m-%d') if nd.get('time') else None,
-  'interact': {k: (nd.get('interactInfo') or {}).get(k) for k in ('likedCount', 'collectedCount', 'commentCount', 'shareCount')},
-  'tags': [t.get('name') for t in nd.get('tagList') or []],
-  'desc': nd.get('desc'),
-  'durationSec': (v.get('capa') or {}).get('duration'),      # 秒；stream 里的 duration 是毫秒
-  'videoUrl': cand[0]['masterUrl'] if cand else None,
-  'videoBackup': (cand[0].get('backupUrls') or [None])[0] if cand else None,
-  'videoSize': cand[0].get('size') if cand else None,        # 字节，下载后要拿它对账（第四步）
-  'imageCount': len(urls),                                    # 视频笔记也有 1 张（封面）
-  'comments': [cm(c) for c in (data.get('commentData') or {}).get('comments') or []],
-}
-json.dump(out, open('meta.json', 'w'), ensure_ascii=False, indent=2)
-open('urls.txt', 'w').write('\n'.join(urls) + '\n')   # 结尾换行不能省，见下
-print(json.dumps({k: out[k] for k in out if k != 'comments'}, ensure_ascii=False, indent=2))
-print('首屏评论', len(out['comments']), '条，已写入 meta.json')
-PY
-```
+- 整段用**单引号**传入；文案里有单引号就只传链接。每条笔记用一个新目录。
+- 只看元数据加 `--meta-only`；已有 `raw.html` 时用 `fetch.py --parse raw.html` 离线重新解析。
+- 产出 `meta.json`（标题、desc、作者、互动数、标签、首屏评论、素材地址）、`downloads.json`、
+  `raw.html`，以及图文的 `p01.jpg …`，或视频的 `video.mp4` 和封面 `cover01.jpg`。
+- **退出码非 0 就是没拿全**。「页面没有笔记数据」多半是 token 失效或被重定向到登录页，
+  对照本节的表排查，不要连续重试；「素材不完整」看 `downloads.json` 是哪一项。
 
-（这段 python 2026-09-21 拿批量存盘的 73 个 `raw.html` 离线回跑过：73/73 解析成功，
-标题、desc、图片 URL、视频地址、评论与批量当时的产出逐项一致。）
+（解析代码 2026-12-23 从本文档移到脚本，拿存盘的 230 个 `raw.html`（200 视频 + 30 图文）
+与移动前逐条对比，230/230 全部字段一致。）
 
 **移动版页面的 state 形状**（2026-09-18/21 实测，73 页一致）：
 
@@ -139,10 +99,8 @@ noteData.data.commentData.comments[]      首屏评论，每条带 subComments[]
   不要按 `imageCount` 是否为 0 判断是不是图文。**
 - h264 流 56/56 都有，h265 是 54/56；取 `h264[0]`，没有再退 h265。
 
-> **`+ '\n'` 是有代价的教训**：不带结尾换行时，下一步的
-> `while read -r u` 会**静默丢掉最后一张图**（实测 `imageCount: 7` 只下来 6 张，
-> 不报任何错）。图文笔记的结论常在最后一页，丢了不会有人发现。
-> 下载后**必须拿文件数和 `imageCount` 对一遍**。
+> **下载后必须拿文件数和 `imageCount` 对一遍**（脚本已自动核对）。早期的 shell 循环曾静默丢掉
+> 最后一张图：`imageCount: 7` 只下来 6 张，不报任何错。图文笔记的结论常在最后一页。
 
 > **`duration` 的单位是秒，不是毫秒**（2026-08-17 实测更正）。本文档此前写
 > `int(dur)/1000`，于是一条 2 分 50 秒的视频被报成 `durationSec: 0.17`——
@@ -176,7 +134,14 @@ noteData.data.commentData.comments[]      首屏评论，每条带 subComments[]
 | `discovery/item/<id>?xsec_token=…`，iPhone Safari UA | **200**，约 120–150KB，有 `__INITIAL_STATE__` |
 | `/explore/<id>`，iPhone Safari UA | 302 |
 
-如果 `type` 是 `normal` 而 `imageCount` 为 0，或者 python 那段在 `m.group` 上报错，
+> **2026-12-23 实测：移动页会 302 到国际站** `www.rednote.com/discovery/item/<同一 id>`
+> （3 条链接都这样，可能与网络出口有关，没有查明）。页面结构相同，`fetch.py` 会自动跟这一跳：
+>
+> - 当天新复制的 `xhslink.com` 短链：国际站返回 200，全流程跑通。
+> - 一条两个多月前的旧链接：又被 302 到 `/404/sec_…?source=xhs_sec_server`，脚本报「被安全系统拦截」。
+>   可能是旧 token 失效，没有查明。**遇到就停**，请用户在 App 里重新复制链接；不要连续重试，也不要绕过。
+
+如果 `type` 是 `normal` 而 `imageCount` 为 0，或者脚本报「页面没有笔记数据」，
 **先回头看 `raw.html` 的 HTTP 状态和大小**，别急着换方案。移动版页面正常是
 118–277KB（73 条实测，中位数 145KB）；状态是 302、或大小远不在这个范围，
 先对照上表查 UA / 路径 / token。
@@ -243,27 +208,15 @@ mcp__Claude_Browser__javascript_tool {action: "javascript_exec", text: "<下面�
 ## 第三步（图文）：下载 → 逐张读
 
 **Read 工具直接能读 webp，不需要转格式**（2026-08-17 用小红书真实图片实测）。
-这一步只要 `curl`，没有任何其它依赖。
+图片已由 `fetch.py` 下好（页与页之间停 1–3 秒，并核对张数和字节数），后缀按实际格式命名。
 
 ```bash
-i=1; while read -r u || [ -n "$u" ]; do
-  [ -z "$u" ] && continue
-  curl -sS -o "$(printf 'p%02d.jpg' $i)" -A "$UA" "$u"; i=$((i+1))
-  sleep $((RANDOM % 3 + 1))          # 页与页之间停 1–3 秒
-done < urls.txt
-
-# 必查两项：张数对不对、有没有 0 字节（签名过期时 curl 会静默产出空文件）
-echo "下到 $(ls p*.jpg | wc -l | tr -d ' ') 张，应为 imageCount"
-find . -name 'p*.jpg' -size 0 -print
+ls "$D"/p*      # 张数应等于 meta.json 的 imageCount
 ```
 
-`|| [ -n "$u" ]` 是给没有结尾换行的 `urls.txt` 兜底的第二道保险——
-两道都留着，因为丢的那张不会报错。
-
 > **2026-09-18/21 实测**：移动版页面给的图片 URL 以 `!h5_1080jpg` 结尾，17 条图文
-> 共 151 页下载下来用 `file` 看**全部是 JPEG**，所以上面改存成 `.jpg`（08-17 版存的是
-> `.webp`）。Read 直接能读，1–29 页的笔记都逐页读完了。
-> `-A "$UA"` 和页间停顿是照这轮实际跑的写法抄的；没有单独测过图片 CDN 不带 UA 会怎样。
+> 共 151 页下载下来用 `file` 看**全部是 JPEG**（08-17 版存的是 `.webp`）。Read 直接能读，1–29 页的笔记都逐页读完了。
+> 带 UA 和页间停顿是照这轮实际跑的写法保留的；没有单独测过图片 CDN 不带 UA 会怎样。
 
 > **本文档 2026-08-16 版曾写「Read 读不了 webp，必须先转 PNG」，那是错的**
 > （或者早已过期）。多出来的 `sips` 转换步骤既浪费一轮命令，又是这份 skill
@@ -277,7 +230,7 @@ find . -name 'p*.jpg' -size 0 -print
 
 > zsh 坑：目录里没有 `.webp` 时 `rm -f p*.webp` 会报 `no matches found` 并
 > **中止那一行**——这是 **shell 自己报的**，`2>/dev/null` 和 `|| true` 都挡不住。
-> 所以上面用全新目录，不用 `rm -f` 通配。
+> 所以每条笔记用全新目录，不用 `rm -f` 通配。
 
 然后用 Read 工具**逐张**读 `p01.jpg` … `pNN.jpg`。
 长图文常有 20+ 页，**每一页都要读**——正文经常拆在图片里，跳读会漏掉数字。
@@ -317,30 +270,23 @@ OCR 数字也可能出错；历史样本识别正确不构成准确率保证。�
 工具不可用、关键数字可疑或图表无法重建时，可请用户上传相关页供视觉核对，
 不要把 OCR 文本当成已经完整读过画面。
 
-
 ## 第四步（视频）：音轨 + 画面两条腿
 
 视频笔记要走完 4A/4B/4C 三步。**只做 4A 是不够的**——小红书的口播视频
 大量信息只在画面上：图表、数字、代码、参数表、"重点"贴纸。
 只听音轨会漏掉全部数字，而数字恰恰是最要紧的部分。
 
-**先把 mp4 整个下载到本地、核对字节数，之后 ffprobe / ffmpeg / whisper 全部读本地文件**
-（2026-09-18/21 实测后改的。视频 URL 带签名，几小时后过期，过期回第二步重取）：
+**`fetch.py` 已把 mp4 整个下载到本地并核对字节数，之后 ffprobe / ffmpeg / whisper 全部读本地文件**
+（2026-09-18/21 实测后改的。视频 URL 带签名，几小时后过期，过期就换新目录重跑 `fetch.py`）：
 
 ```bash
-WANT=$(python3 -c "import json; print(json.load(open('meta.json'))['videoSize'] or 0)")
-curl -sS -L -o video.mp4 -A "$UA" "<videoUrl>"
-GOT=$(wc -c < video.mp4 | tr -d ' ')
-if [ "$GOT" -lt "$WANT" ]; then            # 被截断了 ⇒ 换 backupUrls[0] 整个重下
-  sleep $((RANDOM % 4 + 3))
-  curl -sS -L -o video.mp4 -A "$UA" "<videoBackup>"
-  GOT=$(wc -c < video.mp4 | tr -d ' ')
-fi
-echo "下到 $GOT 字节，应为 $WANT"          # 还对不上就**明说这条视频不完整**，别往下装没事
-
-ffprobe -v error -show_entries format=duration,size \
-        -show_entries stream=codec_type,width,height -of default=nw=1 video.mp4
+python3 <skill>/scripts/process.py "$D" --prompt '<这条视频的领域术语，顿号分隔>'
 ```
+
+转写（4A）和抽帧（4B）并行，长视频放后台跑。产出 `transcript.srt`、`transcript.txt`、
+`frames/f_MMmSSs.jpg`、`sheets/sNN.jpg`（拼图总览）和 `process.json`。
+主地址下载的字节数不对时，`fetch.py` 会换备用地址整个重下一次；还对不上就报「素材不完整」，
+这时要**明说这条视频不完整**，别往下装没事。
 
 > **下载到的字节数必须和 stream 的 `size` 对一遍**（2026-09-18/21 实测）。
 > 这轮有一条视频的下载被截断在**恰好 524288 字节**（curl 报 error 18），
@@ -376,107 +322,61 @@ ffprobe -v error -show_entries format=duration,size \
 
 ### 4A 音轨 → 带时间轴的转写
 
+脚本的做法：抽 16kHz 单声道音轨 → `-dl` 判语言 → 中文用 `-l zh` 加一句简体 prompt → 出 srt →
+查连续重复行，≥6 行就加 `-mc 0` 重跑一次。结果见 `process.json` 的 `longestRepeat`；
+重跑后仍 ≥6，说明那一段转写不可用。
+
+模型约 1.5GB，放共享缓存，缺了才下载。whisper-cli 自带的 575KB 是测试桩，不能用：
+
 ```bash
-# 只抽音轨，16kHz 单声道（whisper 要求）。41 分钟视频约 1-2 分钟
-ffmpeg -y -loglevel error -i video.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le v.wav
-
-# 模型：whisper-cli 自带的是 575KB 测试桩，不能用，要真模型（约 1.5GB）。
-# **固定放共享缓存，不要下到项目里或 scratchpad**——否则每个项目重下一遍。
-MODEL=~/.cache/whisper-models/ggml-large-v3-turbo.bin
-[ -f "$MODEL" ] || { mkdir -p ~/.cache/whisper-models && curl -sL -o "$MODEL" \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin; }
-
-# 默认 GPU；若日志出现 Metal 分配失败／进程崩溃，改为 GPU_ARGS=(-ng) 后重跑下面命令。
-# -ng 是 whisper-cli 的 CPU 模式。不要因此重新下载视频或模型。
-GPU_ARGS=()
-
-# 转写。**必须出 srt 不是 txt**——没有时间轴就没法和画面对齐，
-# 也整理不出 script。先让 whisper 自己判语言（标题语言 ≠ 内容语言）
-LANGD=$(whisper-cli "${GPU_ARGS[@]}" -m "$MODEL" -f v.wav -dl 2>&1 | grep -o 'auto-detected language: [a-z]*' | awk '{print $NF}')
-if [ "$LANGD" = zh ]; then
-  # 中文：-l zh + 一句简体中文 prompt，术语换成这条视频所在领域的词
-  whisper-cli "${GPU_ARGS[@]}" -m "$MODEL" -f v.wav -l zh \
-    --prompt "以下是简体中文普通话内容，涉及 <领域术语，顿号分隔，如：大模型、Agent、RAG、KV Cache>。" \
-    -osrt -otxt -of transcript -pp
-else
-  whisper-cli "${GPU_ARGS[@]}" -m "$MODEL" -f v.wav -l auto -osrt -otxt -of transcript -pp
-fi
-
-# 转完**必须查复读**：连续 ≥6 行完全相同 ⇒ whisper 掉进了重复循环，加 -mc 0 重跑
-LOOP=$(python3 -c "
-ls=[l.strip() for l in open('transcript.txt',encoding='utf-8',errors='replace') if l.strip()]
-run=best=1
-for a,b in zip(ls,ls[1:]):
-    run = run+1 if a==b else 1
-    best=max(best,run)
-print(best)")
-echo "最长连续重复：$LOOP 行"
-WL=auto; [ "$LANGD" = zh ] && WL=zh
-[ "$LOOP" -ge 6 ] && whisper-cli "${GPU_ARGS[@]}" -m "$MODEL" -f v.wav -l "$WL" -mc 0 -osrt -otxt -of transcript -pp
+M=~/.cache/whisper-models/ggml-large-v3-turbo.bin
+[ -f "$M" ] || { mkdir -p "${M%/*}" && curl -fL -o "$M.part" \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin && mv "$M.part" "$M"; }
 ```
+
+出现 Metal 分配失败或进程崩溃时，加 `--cpu --only audio` 重跑，不用重新下载视频或模型。
 
 > **whisper 的两种失败都不报错，转写文件看起来完全正常**（2026-09-18/21 实测，56 条视频）：
 >
 > 1. **重复循环**：一条 40 分钟的英文讲座，从 27:51 起把同一句话重复了 **333 次**直到结尾——
 >    后 12 分钟的内容等于没有，而 `transcript.txt` 的大小、srt 的时间轴都像模像样。
->    检测办法就是上面那段：连续 ≥6 行相同。加 `-mc 0` 重跑后恢复正常。
+>    检测办法：连续 ≥6 行相同（脚本已内置）。加 `-mc 0` 重跑后恢复正常。
+>    中文也会遇到：2026-12-23 一条夹着大段演唱的视频触发了循环，脚本自动重跑后最长重复降到 2 行。
+>    演唱部分的歌词会漏转或转错，以画面字幕为准。
 > 2. **中文音频结尾的幻觉句**：「请不吝点赞 订阅 转发 打赏支持明镜与点点栏目」。
 >    42 条中文视频里 3 条出现，都在转写的最后 1–2 行。**这是 whisper 的产物，不是作者说的**——
 >    不要写进 script，更不要当成"作者在引流"记到对账里。
 >
 > `-l zh` + 那句简体 prompt 的效果：实测输出是简体，专业术语也转得更准。
-> prompt 里的术语要按视频的领域换，上面尖括号里的只是这轮（AI/大模型主题）用的例子。
+> `--prompt` 的术语要按视频的领域换，例如 AI 主题用「大模型、Agent、RAG、KV Cache」。
 
 > **2026-10-09 Codex 实测**：默认 GPU 路径出现 `ggml_metal_buffer_init` 分配失败，
 > whisper-cli 退出码 139；用 `-ng` 后语言检测成功（英语），769秒视频的完整转写完成，最长连续复读为1行。
-> GPU_ARGS 要用于语言检测、完整转写及复读重试三个调用，不只改其中一个。
+> 脚本的 `--cpu` 会让语言检测、完整转写和复读重试三个调用都用 `-ng`。
 
 ### 4B 关键帧 → 逐帧读画面
 
-**先量体裁衣**：用第四步开头 `ffprobe` 拿到的时长，按内容形态选抽帧策略
-（别再跑一遍——那条命令已经同时给了可达性、时长和分辨率）。
+脚本默认用策略 B+，多数视频不用再选；A 和 B 只在默认结果不合适时手动用。
 
-**下面两条命令 2026-08-16 实测通过**（合成测试片：4 个纯色段各 3 秒）。
+**策略 A 和 B 的命令 2026-08-16 实测通过**（合成测试片：4 个纯色段各 3 秒）。
 草稿里想当然写的版本两条都是坏的，坑写在后面。
 
 ```bash
-# 策略 B（默认，推荐）：固定间隔。**时间戳由序号推算，不需要 metadata**：
+# 策略 B（手动备选）：固定间隔。**时间戳由序号推算，不需要 metadata**：
 #   第 i 张（1-indexed）= (i-1) × N 秒
 # N = 时长秒数 / 目标帧数，例如 40 分钟(2400s)要 60 帧 ⇒ N=40
 ffmpeg -y -loglevel error -i video.mp4 -vf "fps=1/40:round=up" -q:v 3 f_%03d.jpg
 ```
 
-```bash
-# 策略 B+（2026-09-18/21 批量实测，56 条视频都用它）：密一点采样 + 去掉近似重复帧。
-# D=时长(秒，取整)。N = D/90 夹在 [4,20]；2 分钟以内的视频 N=2。上限 60 帧，>30 分钟放到 80
-N=$(( D / 90 )); [ "$N" -lt 4 ] && N=4; [ "$N" -gt 20 ] && N=20; [ "$D" -lt 120 ] && N=2
-CAP=60; [ "$D" -gt 1800 ] && CAP=80
-mkdir -p _f frames
-ffmpeg -y -loglevel error -i video.mp4 \
-  -vf "fps=1/${N}:round=up,mpdecimate=hi=64*16:lo=64*6:frac=0.25,scale='min(1280,iw)':-2" \
-  -vsync vfr -frame_pts 1 -q:v 4 _f/%06d.jpg
-
-# -frame_pts 1 让文件名 = pts 序号（不是"第几张"），所以去重之后仍然有：时间 = 序号 × N
-# 超过上限就均匀抽稀；最后把文件名改成时间点，读图的人（或 subagent）不用再换算
-N="$N" CAP="$CAP" python3 - <<'PY'
-import os, shutil
-N = int(os.environ['N']); CAP = int(os.environ['CAP'])
-fs = sorted(f for f in os.listdir('_f') if f.endswith('.jpg'))
-if len(fs) > CAP:
-    step = len(fs) / CAP
-    fs = [fs[int(i * step)] for i in range(CAP)]
-for f in fs:
-    t = int(f.split('.')[0]) * N
-    shutil.move(os.path.join('_f', f), os.path.join('frames', 'f_%02dm%02ds.jpg' % (t // 60, t % 60)))
-shutil.rmtree('_f')
-PY
-```
+**策略 B+（脚本默认**，2026-09-18/21 批量实测，56 条视频都用它）：密一点采样 + 去掉近似重复帧。
+间隔 N = 时长/90，夹在 4–20 秒，2 分钟以内为 2 秒；上限 60 帧，超过 30 分钟为 80 帧。
+文件名就是时间点。只重跑抽帧用 `--only frames`。
 
 > **B+ 的两个实测要点**（2026-09-18/21）：
 > - **没有 `-frame_pts 1` 就别用 `mpdecimate`**。去重之后"第 i 张"和时间不再对应，
 >   策略 B 的"按序号推算"会整个错位；加了之后文件名里是 pts 序号，时间 = 序号 × N 照样成立。
 > - **`mpdecimate` 不能调得太狠**。试过 `hi=64*48`：**真实的幻灯片换页被当成重复帧丢掉了**——
->   那几页是小字号的文字页。上面的 `hi=64*16:lo=64*6:frac=0.25` 是这轮最后定下来、
+>   那几页是小字号的文字页。脚本里的 `hi=64*16:lo=64*6:frac=0.25` 是这轮最后定下来、
 >   跑完 56 条的参数。宁可多留几帧重复的，也别漏一页。
 >
 > 这轮 56 条视频的帧数落在 6–80 张。
@@ -506,10 +406,12 @@ A 只在"必须知道换页发生在第几秒"时才值得用，且用完要对�
 太多就调大 N 重抽，别硬读。
 
 ```bash
-ls f_*.jpg | wc -l        # 策略 B+ 的帧在 frames/ 下：ls frames | wc -l
+ls "$D/frames" | wc -l        # 手动用策略 A/B 时改数 f_*.jpg
 ```
 
-然后用 Read 工具**逐帧**读。**边读边写帧级摘要**，一帧一行，格式见 4C。
+然后用 Read 工具**逐帧**读。画面只是人物或风景加字幕时，
+可以改读完每一张 `sheets/sNN.jpg`（格子顺序见 `process.json`）；有图表、数字、小字就必须看原帧。
+**边读边写帧级摘要**，一帧一行，格式见 4C。
 **读完核对"已读张数 = ls 张数"**，差一张就回去补（09-18/21 实测：这个数会被报错，见「批量」一节）。
 
 ### 4B 的四个坑（都是实测踩出来的，不是推测）
@@ -564,7 +466,7 @@ ls f_*.jpg | wc -l        # 策略 B+ 的帧在 frames/ 下：ls frames | wc -l
 ### 视频部分的实测要点
 
 - **用 `run_in_background: true` 跑 ffmpeg / 模型下载 / whisper**——都是分钟级。
-  4A 和 4B 互不依赖，**同时发出去并行跑**，别串行等。
+  4A 和 4B 互不依赖，`process.py` 已并行跑。
   （09-18/21 更正：两边都读**本地的 `video.mp4`**。08-17 版让它们各自拿 URL 流式读，
   那是把同一个视频向 CDN 拉两遍，见第四步开头。）
 - **标题语言 ≠ 内容语言**。标题中文的笔记，视频可能全英文（实测遇到过；

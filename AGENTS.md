@@ -41,6 +41,7 @@ Codex 使用本文件。CLAUDE.md 只用 `@AGENTS.md` 导入同一份正文，�
 - 新增技能时同步根 README 的清单和相应分发配置；给每个技能写 README。
 - SKILL.md 的 YAML frontmatter 至少包含 `name` 和 `description`，名称与目录一致；
   description 写用途与触发条件。
+- 两个 reader 的 `scripts/process.py` 是同一份文件的副本（技能要能单独安装），改一处要同步另一处。
 - 不提交密钥、账号、模型、抓取缓存或其它大文件；持久模型放技能约定的缓存目录。
 - 命令写入技能前实际验证；未验证的流程标明范围，保留重要的已观测行为。
 - 修改后运行 `bash -n install.sh`、`bash -n install-codex.sh` 和
