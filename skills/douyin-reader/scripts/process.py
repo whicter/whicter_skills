@@ -2,7 +2,8 @@
 """处理 fetch.py 下好的 video.mp4：本地转写 + 抽关键帧（两者并行）。
 
 用法：python3 process.py <素材目录> [--prompt '涉及的术语，顿号分隔'] [--cpu] [--only audio|frames]
-产出：transcript.srt / transcript.txt、frames/f_MMmSSs.jpg、sheets/sNN.jpg（拼图总览）、process.json
+产出：transcript.srt / transcript.txt、frames/f_MMmSSs.jpg、sheets/sNN.jpg（拼图总览）、
+      script.md（转写全文 + 对应时间的画面，图文对照初稿）、process.json
 """
 import argparse
 import json
@@ -105,6 +106,36 @@ def sheets(d, src):
     return index
 
 
+def script(d):
+    """把全部转写和全部帧按时间合并成 script.md。返回 {帧数, 转写段数}，两者都不会被丢掉。"""
+    items = []
+    for f in (d / 'frames').glob('*.jpg'):
+        m, sec = map(int, re.findall(r'\d+', f.stem))
+        items.append((m * 60 + sec, 0, f'![{m:02d}:{sec:02d}](frames/{f.name})'))
+    shots = len(items)
+    srt = d / 'transcript.srt'
+    for block in re.split(r'\n\s*\n', srt.read_text('utf-8', 'replace') if srt.exists() else ''):
+        m = re.search(r'(\d+):(\d+):(\d+)[,.](\d+) --> [^\n]*\n(.+)', block, re.S)
+        if m:
+            h, mi, sec, ms = map(int, m.groups()[:4])
+            items.append((h * 3600 + mi * 60 + sec + ms / 1000, 1, ' '.join(m.group(5).split())))
+    meta = json.loads((d / 'meta.json').read_text('utf-8')) if (d / 'meta.json').exists() else {}
+    title = meta.get('title') or (meta.get('desc') or '完整脚本').split('\n')[0]
+    lines = [f'# {title}', '', ' · '.join(str(meta[k]) for k in ('author', 'date') if meta.get(k)), '',
+             '> 自动转写与采样画面按时间合并的初稿，未校对。', '']
+    prev = None
+    for t, kind, text in sorted(items):
+        if kind == 0:
+            lines += ['', text, '']
+        else:
+            if prev != 1:
+                lines.append(f'**{int(t) // 60:02d}:{int(t) % 60:02d}**  ')
+            lines.append(text + '  ')
+        prev = kind
+    (d / 'script.md').write_text('\n'.join(lines) + '\n', 'utf-8')
+    return {'frames': shots, 'segments': len(items) - shots}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('dir', type=Path)
@@ -138,6 +169,8 @@ def main():
                 res[k] = j.result()
             except Exception as e:
                 res[k], failed = {'error': str(e)}, True
+    if (d / 'frames').is_dir() or (d / 'transcript.srt').exists():
+        res['script'] = script(d)
     (d / 'process.json').write_text(json.dumps(res, ensure_ascii=False, indent=2), 'utf-8')
     print(json.dumps(res, ensure_ascii=False, indent=2))
     sys.exit(1 if failed else 0)

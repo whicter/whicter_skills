@@ -284,7 +284,7 @@ python3 <skill>/scripts/process.py "$D" --prompt '<这条视频的领域术语�
 ```
 
 转写（4A）和抽帧（4B）并行，长视频放后台跑。产出 `transcript.srt`、`transcript.txt`、
-`frames/f_MMmSSs.jpg`、`sheets/sNN.jpg`（拼图总览）和 `process.json`。
+`frames/f_MMmSSs.jpg`、`sheets/sNN.jpg`（拼图总览）、`script.md`（图文对照初稿）和 `process.json`。
 主地址下载的字节数不对时，`fetch.py` 会换备用地址整个重下一次；还对不上就报「素材不完整」，
 这时要**明说这条视频不完整**，别往下装没事。
 
@@ -444,7 +444,11 @@ ls "$D/frames" | wc -l        # 手动用策略 A/B 时改数 f_*.jpg
 
 画面文字**照抄原样**，不要顺手改写或换算——这是后面能和音轨对账的前提。
 
-**② `script.md` — 完整 script**
+**② `script_final.md` — 完整 script**
+
+`process.py` 已生成 `script.md`：全部转写 + 全部采样帧的图片，按时间合并，是**未校对的初稿**。
+在它的基础上整理成 `script_final.md`（重跑 `process.py` 会覆盖 `script.md`，所以另存）：
+保留有信息量的图片（`![时间](frames/…)`），删掉重复画面；图片与 `frames/` 要一起交付，单独发 md 会丢图。
 
 把 srt 的碎句合并成自然段（whisper 断句按停顿，一句常被切三段），
 在对应的时间点插入画面信息：
